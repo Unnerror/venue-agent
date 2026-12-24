@@ -3,7 +3,7 @@ import logging
 import re
 from datetime import datetime, timezone, timedelta
 from openai import OpenAI
-from app.embedder import query_collection, query_by_date_range
+from app.embedder import query_collection, query_by_date_range, query_upcoming
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +53,13 @@ def _get_date_range(question: str, today: datetime):
         end = today + timedelta(days=14)
         return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
 
+    # "this year" -> everything upcoming within the next 12 months
+    if "this year" in q or "в этом году" in q:
+        end = today + timedelta(days=365)
+        return today.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+
     # "today" / "tonight"
-    if "today" in q or "tonight" in q:
+    if "today" in q or "tonight" in q or "сегодня" in q:
         d = today.strftime("%Y-%m-%d")
         return d, d
 
@@ -117,22 +122,31 @@ def ask_agent(question: str) -> str:
         logger.info(f"Date range retrieval {retrieval_note}: {len(docs)} docs")
     else:
         # Semantic RAG — for specific questions
-        docs = query_collection(question, n_results=5)
-        retrieval_note = "(semantic search)"
+        docs = query_collection(question, n_results=5, date_from=today.strftime("%Y-%m-%d"))
+        retrieval_note = "(semantic search, upcoming events only)"
 
     if docs:
         rag_context = "\n\n---\n\n".join(docs)
         system_prompt = (
             f"Today is {today_str}.\n\n"
             f"{STATIC_CONTEXT}\n\n"
-            f"Relevant events {retrieval_note}:\n{rag_context}"
+            f"Relevant events {retrieval_note}:\n{rag_context}\n\n"
+            "Rules: only call an event upcoming if its date is on or after today. "
+            "Reply in the language of the user's question."
         )
     else:
+        next_docs = query_upcoming(today.strftime("%Y-%m-%d"), limit=3)
+        next_block = (
+            "\n\nNext upcoming events:\n" + "\n\n---\n\n".join(next_docs)
+            if next_docs else ""
+        )
         system_prompt = (
             f"Today is {today_str}.\n\n"
             f"{STATIC_CONTEXT}\n\n"
-            "No events found for this period. "
-            "Please check https://www.theatrerialto.ca/calendar for the full schedule."
+            "No events found for the requested period. Say so clearly, then mention the next "
+            "upcoming events if they are listed below, and point to "
+            "https://www.theatrerialto.ca/calendar for the full schedule."
+            f"{next_block}"
         )
 
     response = client.chat.completions.create(

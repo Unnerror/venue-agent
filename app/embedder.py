@@ -98,18 +98,46 @@ def upsert_documents(documents: list[dict]) -> int:
     return len(documents)
 
 
-def query_collection(question: str, n_results: int = 5) -> list[str]:
-    """Semantic similarity search."""
+def query_collection(question: str, n_results: int = 5, date_from: str | None = None) -> list[str]:
+    """Semantic similarity search. If date_from (ISO) is set, only events on/after it are searched."""
     collection = _get_collection()
     if collection.count() == 0:
         return []
     question_embedding = embed_texts([question])[0]
-    results = collection.query(
-        query_embeddings=[question_embedding],
-        n_results=min(n_results, collection.count()),
-        include=["documents"],
-    )
+    kwargs = {}
+    if date_from:
+        kwargs["where"] = {"date_int": {"$gte": int(date_from.replace("-", ""))}}
+    try:
+        results = collection.query(
+            query_embeddings=[question_embedding],
+            n_results=min(n_results, collection.count()),
+            include=["documents"],
+            **kwargs,
+        )
+    except Exception as e:
+        logger.error(f"Semantic query failed: {e}")
+        return []
     return results.get("documents", [[]])[0]
+
+
+def query_upcoming(date_from: str, limit: int = 3) -> list[str]:
+    """The next `limit` events on/after date_from, soonest first."""
+    collection = _get_collection()
+    if collection.count() == 0:
+        return []
+    try:
+        results = collection.get(
+            where={"date_int": {"$gte": int(date_from.replace("-", ""))}},
+            include=["documents", "metadatas"],
+        )
+    except Exception as e:
+        logger.error(f"Upcoming query failed: {e}")
+        return []
+    pairs = sorted(
+        zip(results.get("metadatas", []), results.get("documents", [])),
+        key=lambda p: p[0].get("date_int", 0),
+    )
+    return [doc for _, doc in pairs[:limit]]
 
 
 def query_by_date_range(date_from: str, date_to: str) -> list[str]:
