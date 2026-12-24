@@ -18,3 +18,4 @@ RUN mkdir -p /mnt/efs
 # Default handler: chat Lambda
 # Override with app.scraper_handler.lambda_handler for scraper Lambda
 CMD ["app.handler.lambda_handler"]
+# redeploy
